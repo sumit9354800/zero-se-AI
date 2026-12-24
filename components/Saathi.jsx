@@ -20,8 +20,8 @@ const SUGGEST = {
   other: [['Aaj mujhe kya padhna chahiye?', 'What should I study today?'], ['7 din ka plan banao aur list mein daalo', 'Make a 7-day plan and add it to my list'], ['Transformer 5 line mein samjhao', 'Explain transformers in 5 lines']]
 };
 const ERRORS = {
-  key: ['API key galat hai. ‹.env.local› mein ‹ANTHROPIC_API_KEY› dekho.', 'The API key is wrong. Check ‹ANTHROPIC_API_KEY› in ‹.env.local›.'],
-  credit: ['Claude API account mein credit khatam hai.', 'The Claude API account is out of credit.'],
+  key: ['API key galat hai. ‹.env.local› (ya Vercel ki settings) mein key dekho.', 'The API key is wrong. Check it in ‹.env.local› or your Vercel settings.'],
+  credit: ['AI account mein credit khatam hai, ya is model ke liye credit chahiye.', 'The AI account is out of credit, or this model needs credit.'],
   model: ['Ye model nahi mila. ‹SAATHI_MODEL› dekho, ya Ollama ho to ‹ollama pull› karo.', 'That model was not found. Check ‹SAATHI_MODEL›, or run ‹ollama pull› for Ollama.'],
   rate: ['Abhi bahut saare sawaal ho gaye. Ek minute baad pucho.', 'Too many questions right now. Ask again in a minute.'],
   offline: ['AI tak pahunch nahi paaya. Internet dekho, ya Ollama chal raha hai ya nahi.', 'Could not reach the AI. Check your internet, or that Ollama is running.'],
@@ -84,9 +84,10 @@ function useVoice(lang, onWords) {
 function Setup({ onRetry }) {
   return (
     <div className="m ai setup">
-      <p><b><T t={['Saathi ko chalu karna baaki hai.', 'Saathi is not switched on yet.']} /></b> <T t={['Baaki poori website iske bina bhi chalti hai. Do raaste hain:', 'The rest of the site works without it. There are two ways:']} /></p>
+      <p><b><T t={['Saathi ko chalu karna baaki hai.', 'Saathi is not switched on yet.']} /></b> <T t={['Baaki poori website iske bina bhi chalti hai. Teen raaste hain:', 'The rest of the site works without it. There are three ways:']} /></p>
       <div className="li">1. <T t={['<b>Free</b>: Ollama install karo, phir ‹ollama pull qwen3.5:4b›', '<b>Free</b>: install Ollama, then ‹ollama pull qwen3.5:4b›']} /></div>
       <div className="li">2. <T t={['<b>Behtar jawab</b>: ‹.env.local› mein apni Claude API key daalo aur server dobara chalao', '<b>Better answers</b>: put your Claude API key in ‹.env.local› and restart the server']} /></div>
+      <div className="li">3. <T t={['<b>Vercel par Ollama</b>: Vercel ki settings mein ‹OLLAMA_API_KEY› daalo aur dobara deploy karo', '<b>Ollama on Vercel</b>: add ‹OLLAMA_API_KEY› in Vercel settings and redeploy']} /></div>
       <button className="spk" onClick={onRetry}><T t={['Dobara jaancho', 'Check again']} /></button>
     </div>
   );
