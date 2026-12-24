@@ -1,0 +1,131 @@
+{
+ "App": {
+  "lang": "React",
+  "file": "App.jsx",
+  "code": "import { useRef, useState } from \"react\";\n\nexport default function App() {\n  const [msgs, setMsgs] = useState([]);\n  const [text, setText] = useState(\"\");\n  const [busy, setBusy] = useState(false);\n  const stop = useRef(null);\n\n  async function bhejo(e) {\n    e.preventDefault();\n    if (!text.trim() || busy) return;\n    const history = [...msgs, { role: \"user\", content: text }];\n    setMsgs([...history, { role: \"assistant\", content: \"\" }]);\n    setText(\"\"); setBusy(true);\n    stop.current = new AbortController();\n    try {\n      const res = await fetch(\"http://localhost:8000/chat\", {\n        method: \"POST\",\n        headers: { \"Content-Type\": \"application/json\" },\n        body: JSON.stringify({ messages: history }),\n        signal: stop.current.signal,\n      });\n      if (!res.ok) throw new Error(\"server \" + res.status);\n      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();\n      let full = \"\";\n      while (true) {\n        const { value, done } = await reader.read();\n        if (done) break;\n        full += value;                       // har tukda aate hi screen par\n        setMsgs([...history, { role: \"assistant\", content: full }]);\n      }\n    } catch (err) {\n      if (err.name !== \"AbortError\")\n        setMsgs([...history, { role: \"assistant\", content: \"Error: \" + err.message }]);\n    } finally { setBusy(false); }\n  }\n\n  return (\n    <main>\n      {msgs.map((m, i) => <p key={i} className={m.role}>{m.content || \"...\"}</p>)}\n      <form onSubmit={bhejo}>\n        <input value={text} onChange={e => setText(e.target.value)} placeholder=\"Jarvis se pucho\" />\n        {busy ? <button type=\"button\" onClick={() => stop.current.abort()}>Roko</button>\n              : <button>Bhejo</button>}\n      </form>\n    </main>\n  );\n}"
+ },
+ "server": {
+  "lang": "Python",
+  "file": "server.py",
+  "code": "import json, os\nimport httpx\nfrom fastapi import FastAPI\nfrom fastapi.middleware.cors import CORSMiddleware\nfrom fastapi.responses import StreamingResponse\nfrom pydantic import BaseModel\nfrom tools import FUNCS, SPECS\n\nOLLAMA = os.getenv(\"OLLAMA_URL\", \"http://localhost:11434\") + \"/api/chat\"\nMODEL = os.getenv(\"MODEL\", \"qwen3.5:4b\")\nSYSTEM = \"Tum Jarvis ho, ek madadgaar assistant. Hinglish mein chhota aur saaf jawab do. \" \\\n         \"Time, hisaab ya notes ke liye tools use karo, andaaza mat lagao.\"\n\napp = FastAPI()\napp.add_middleware(CORSMiddleware, allow_origins=[\"http://localhost:5173\"],\n                   allow_methods=[\"*\"], allow_headers=[\"*\"])\n\nclass Chat(BaseModel):\n    messages: list[dict]                               # poori baatcheet frontend bhejta hai\n\nasync def jarvis(messages):\n    messages = [{\"role\": \"system\", \"content\": SYSTEM}] + messages[-20:]   # context ki seema\n    async with httpx.AsyncClient(timeout=None) as http:\n        for _ in range(5):                             # agent loop: zyada se zyada 5 chakkar\n            text, calls = \"\", []\n            body = {\"model\": MODEL, \"messages\": messages, \"tools\": SPECS, \"stream\": True}\n            async with http.stream(\"POST\", OLLAMA, json=body) as r:\n                r.raise_for_status()\n                async for line in r.aiter_lines():\n                    if not line:\n                        continue\n                    msg = json.loads(line).get(\"message\", {})\n                    calls += msg.get(\"tool_calls\") or []\n                    if msg.get(\"content\"):\n                        text += msg[\"content\"]\n                        yield msg[\"content\"]           # token aate hi browser ko bhejo\n            if not calls:\n                return\n            messages.append({\"role\": \"assistant\", \"content\": text, \"tool_calls\": calls})\n            for c in calls:\n                naam, args = c[\"function\"][\"name\"], c[\"function\"].get(\"arguments\") or {}\n                try:\n                    result = FUNCS[naam](**args)\n                except Exception as e:\n                    result = f\"error: {e}\"             # error bhi model ko batao, wo sudhaar lega\n                messages.append({\"role\": \"tool\", \"tool_name\": naam, \"content\": result})\n\n@app.post(\"/chat\")\nasync def chat(req: Chat):\n    return StreamingResponse(jarvis(req.messages), media_type=\"text/plain\")"
+ },
+ "tools": {
+  "lang": "Python",
+  "file": "tools.py",
+  "code": "import ast, json, operator\nfrom datetime import datetime\nfrom pathlib import Path\n\nNOTES = Path(\"notes.json\")\nOPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,\n       ast.Div: operator.truediv, ast.USub: operator.neg}\n\ndef samay():\n    return datetime.now().strftime(\"%d %B %Y, %I:%M %p\")\n\ndef hisaab(expr):                          # eval() kabhi nahi: wo koi bhi code chala dega\n    def go(n):\n        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):\n            return n.value\n        if isinstance(n, ast.BinOp):\n            return OPS[type(n.op)](go(n.left), go(n.right))\n        if isinstance(n, ast.UnaryOp):\n            return OPS[type(n.op)](go(n.operand))\n        raise ValueError(\"sirf + - * / chalega\")\n    return str(go(ast.parse(expr, mode=\"eval\").body))\n\ndef note_likho(text):\n    notes = json.loads(NOTES.read_text()) if NOTES.exists() else []\n    notes.append(text)\n    NOTES.write_text(json.dumps(notes, ensure_ascii=False))\n    return f\"save ho gaya, kul {len(notes)} notes\"\n\ndef notes_padho():\n    return NOTES.read_text() if NOTES.exists() else \"koi note nahi\"\n\nFUNCS = {f.__name__: f for f in (samay, hisaab, note_likho, notes_padho)}\n\ndef spec(naam, kaam, **params):            # model ko batao: ye tool kya karta hai\n    return {\"type\": \"function\", \"function\": {\"name\": naam, \"description\": kaam, \"parameters\": {\n        \"type\": \"object\", \"properties\": {k: {\"type\": \"string\", \"description\": v} for k, v in params.items()},\n        \"required\": list(params)}}}\n\nSPECS = [spec(\"samay\", \"Abhi ki date aur time\"),\n         spec(\"hisaab\", \"Maths ka hisaab\", expr=\"jaise 45*12+3\"),\n         spec(\"note_likho\", \"Note save karo\", text=\"note ka text\"),\n         spec(\"notes_padho\", \"Saare notes padho\")]"
+ },
+ "voice": {
+  "lang": "JavaScript",
+  "file": "voice.js",
+  "code": "// Chrome aur Edge mein chalta hai. Mic ki permission maangega.\nconst Rec = window.SpeechRecognition || window.webkitSpeechRecognition;\n\nexport function suno(onText) {\n  const r = new Rec();\n  r.lang = \"hi-IN\";\n  r.onresult = e => onText(e.results[0][0].transcript);\n  r.start();\n}\n\nexport function bolo(text) {\n  const u = new SpeechSynthesisUtterance(text);\n  u.lang = \"hi-IN\";\n  speechSynthesis.cancel();                // purani baat roko\n  speechSynthesis.speak(u);\n}"
+ },
+ "async1": {
+  "lang": "Python",
+  "file": "",
+  "code": "import asyncio, time\n\nasync def api_call(naam, der):\n    await asyncio.sleep(der)          # network ka wait\n    return f\"{naam} ka jawab\"\n\nasync def main():\n    shuru = time.time()\n    jawab = await asyncio.gather(     # teeno ek saath\n        api_call(\"mausam\", 1),\n        api_call(\"news\", 1),\n        api_call(\"calendar\", 1),\n    )\n    print(jawab)\n    print(f\"{time.time() - shuru:.0f} second lage, 3 nahi\")\n\nasyncio.run(main())",
+  "out": "['mausam ka jawab', 'news ka jawab', 'calendar ka jawab']\n1 second lage, 3 nahi"
+ },
+ "cnn": {
+  "lang": "Python",
+  "file": "cnn.py",
+  "code": "import torch\nimport torch.nn as nn\nfrom sklearn.datasets import load_digits\nfrom sklearn.model_selection import train_test_split\n\ntorch.manual_seed(0)\nX, y = load_digits(return_X_y=True)                    # 1797 haath se likhe digits, 8x8\nX = torch.tensor(X, dtype=torch.float32).view(-1, 1, 8, 8) / 16\ny = torch.tensor(y)\nXa, Xb, ya, yb = train_test_split(X, y, test_size=0.2, random_state=0)\n\nmodel = nn.Sequential(\n    nn.Conv2d(1, 16, 3, padding=1), nn.ReLU(),         # kinare aur lakeerein dhoondho\n    nn.MaxPool2d(2),                                   # 8x8 se 4x4\n    nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(),        # unse aakaar banao\n    nn.Flatten(), nn.Dropout(0.3), nn.Linear(32 * 16, 10),\n)\nopt = torch.optim.AdamW(model.parameters(), lr=1e-3)\n\nfor epoch in range(20):\n    model.train()\n    for i in torch.randperm(len(Xa)).split(64):        # mini-batch\n        loss = nn.functional.cross_entropy(model(Xa[i]), ya[i])\n        opt.zero_grad(); loss.backward(); opt.step()\n\nmodel.eval()\nwith torch.no_grad():\n    print(\"test accuracy:\", round((model(Xb).argmax(1) == yb).float().mean().item(), 3))",
+  "out": "test accuracy: 0.986"
+ },
+ "ddp": {
+  "lang": "Python",
+  "file": "",
+  "code": "# chalao: torchrun --nproc_per_node=2 ddp.py\nimport torch\nimport torch.distributed as dist\nimport torch.nn as nn\nfrom torch.nn.parallel import DistributedDataParallel as DDP\n\ndist.init_process_group(\"gloo\")              # GPU ho to \"nccl\"\nrank = dist.get_rank()\ntorch.manual_seed(rank)                      # har machine ka data alag\n\nmodel = DDP(nn.Linear(4, 1))                 # sabke weights same\nopt = torch.optim.SGD(model.parameters(), lr=0.1)\n\nfor step in range(3):\n    x = torch.randn(8, 4)                    # is machine ka hissa\n    loss = ((model(x) - x.sum(1, keepdim=True)) ** 2).mean()\n    opt.zero_grad()\n    loss.backward()                          # yahin sab gradients ka average hota hai\n    opt.step()\n\nw = model.module.weight.detach().clone()\nsab = [torch.zeros_like(w) for _ in range(dist.get_world_size())]\ndist.all_gather(sab, w)\nif rank == 0:\n    print(\"dono machines ke weights same:\", torch.allclose(sab[0], sab[1]))\ndist.destroy_process_group()",
+  "out": "dono machines ke weights same: True"
+ },
+ "docker": {
+  "lang": "Dockerfile",
+  "file": "",
+  "code": "# Dockerfile\nFROM python:3.13-slim\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\nCMD [\"uvicorn\", \"server:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8000\"]"
+ },
+ "files_json": {
+  "lang": "Python",
+  "file": "",
+  "code": "import json\n\nnotes = [{\"kaam\": \"Python revise\", \"ho_gaya\": False}]\n\nwith open(\"notes.json\", \"w\", encoding=\"utf-8\") as f:   # file khud band ho jaati hai\n    json.dump(notes, f, ensure_ascii=False, indent=2)\n\nwith open(\"notes.json\", encoding=\"utf-8\") as f:\n    wapas = json.load(f)\n\nwapas.append({\"kaam\": \"GPT padhna\", \"ho_gaya\": True})\nprint(len(wapas), \"notes\")\nprint([n[\"kaam\"] for n in wapas if not n[\"ho_gaya\"]])",
+  "out": "2 notes\n['Python revise']"
+ },
+ "git": {
+  "lang": "Terminal",
+  "file": "",
+  "code": "git init                          # folder ko project banao\ngit add .                         # badlaav chuno\ngit commit -m \"Pehla version\"     # snapshot save karo\ngit switch -c naya-feature        # alag shaakha par kaam karo\ngit switch main                   # wapas aao\ngit merge naya-feature            # jodo\ngit log --oneline                 # itihaas dekho"
+ },
+ "json_try": {
+  "lang": "Python",
+  "file": "",
+  "code": "import json\ns = '{\"model\": \"nanha-gpt\", \"tokens\": [12, 40, 7]}'\nd = json.loads(s)            # text se dict\nprint(d[\"tokens\"][1])\nprint(json.dumps({\"ok\": True, \"jawab\": None}))   # dict se text",
+  "out": "40\n{\"ok\": true, \"jawab\": null}"
+ },
+ "lora": {
+  "lang": "Python",
+  "file": "lora.py",
+  "code": "import torch\nimport torch.nn as nn\nfrom model import GPT\n\nclass LoRA(nn.Module):\n    def __init__(self, base, r=4, alpha=8):\n        super().__init__()\n        self.base = base\n        for p in base.parameters():\n            p.requires_grad = False                         # purana dimaag jama do\n        self.A = nn.Parameter(torch.randn(base.in_features, r) * 0.01)\n        self.B = nn.Parameter(torch.zeros(r, base.out_features))   # 0: shuru mein koi asar nahi\n        self.scale = alpha / r\n\n    def forward(self, x):\n        return self.base(x) + x @ self.A @ self.B * self.scale\n\ntorch.manual_seed(0)\nmodel = GPT(173)\nfor p in model.parameters():\n    p.requires_grad = False\nfor b in model.blocks:\n    b.qkv, b.proj = LoRA(b.qkv), LoRA(b.proj)\n\nseekhenge = sum(p.numel() for p in model.parameters() if p.requires_grad)\nkul = sum(p.numel() for p in model.parameters())\nprint(f\"{kul} mein se {seekhenge} seekhenge ({seekhenge / kul:.1%})\")",
+  "out": "68784 mein se 2304 seekhenge (3.3%)"
+ },
+ "model": {
+  "lang": "Python",
+  "file": "model.py",
+  "code": "import math, torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass Block(nn.Module):\n    def __init__(self, d, heads):\n        super().__init__()\n        self.heads = heads\n        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)\n        self.qkv = nn.Linear(d, 3 * d)          # query, key, value ek saath\n        self.proj = nn.Linear(d, d)\n        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(approximate=\"tanh\"), nn.Linear(4 * d, d))\n\n    def attention(self, x):\n        B, T, C = x.shape\n        q, k, v = self.qkv(x).chunk(3, dim=-1)\n        q, k, v = [t.view(B, T, self.heads, -1).transpose(1, 2) for t in (q, k, v)]\n        score = q @ k.transpose(-2, -1) / math.sqrt(k.size(-1))\n        aage = torch.triu(torch.ones(T, T, dtype=torch.bool, device=x.device), 1)\n        score = score.masked_fill(aage, float(\"-inf\"))   # aage ka token dekhna mana hai\n        w = F.softmax(score, dim=-1)\n        return self.proj((w @ v).transpose(1, 2).reshape(B, T, C))\n\n    def forward(self, x):\n        x = x + self.attention(self.ln1(x))     # baatcheet: tokens ek-doosre ko dekhte hain\n        return x + self.mlp(self.ln2(x))        # sochna: har token akele\n\nclass GPT(nn.Module):\n    def __init__(self, vocab, d=48, heads=3, layers=2, ctx=32):\n        super().__init__()\n        self.ctx = ctx\n        self.tok = nn.Embedding(vocab, d)       # token ka matlab\n        self.pos = nn.Embedding(ctx, d)         # token ki jagah\n        self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))\n        self.ln = nn.LayerNorm(d)\n        self.head = nn.Linear(d, vocab, bias=False)\n        self.head.weight = self.tok.weight      # weight tying\n        nn.init.normal_(self.tok.weight, std=0.02)\n\n    def forward(self, idx, target=None):\n        x = self.tok(idx) + self.pos(torch.arange(idx.size(1), device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        logits = self.head(self.ln(x))\n        if target is None:\n            return logits\n        return logits, F.cross_entropy(logits.flatten(0, 1), target.flatten(), ignore_index=-1)"
+ },
+ "numpy1": {
+  "lang": "Python",
+  "file": "",
+  "code": "import numpy as np\n\nmarks = np.array([[80, 90, 70],\n                  [60, 50, 95]])          # 2 students, 3 subjects\nprint(marks.shape)\nprint(marks.mean(axis=1))                 # har student ka average\nprint(marks.max(axis=0))                  # har subject ka topper\nprint(marks + 5)                          # bina loop ke sab mein +5\nprint(marks[marks > 75])                  # chhaantna\n\nw = np.array([0.5, 0.3, 0.2])             # har subject ka vajan\nprint(marks @ w)                          # matrix x vector",
+  "out": "(2, 3)\n[80.         68.33333333]\n[80 90 95]\n[[ 85  95  75]\n [ 65  55 100]]\n[80 90 95]\n[81. 64.]"
+ },
+ "numpy2": {
+  "lang": "Python",
+  "file": "",
+  "code": "import numpy as np, time\n\na = np.random.rand(1_000_000)\nb = np.random.rand(1_000_000)\n\nt = time.time()\ns = 0.0\nfor x, y in zip(a, b):\n    s += x * y\nloop = time.time() - t\n\nt = time.time()\ns2 = a @ b\nfast = time.time() - t\n\nprint(\"jawab same:\", np.isclose(s, s2))\nprint(\"NumPy kam se kam 20 guna tez:\", loop / fast > 20)",
+  "out": "jawab same: True\nNumPy kam se kam 20 guna tez: True"
+ },
+ "pandas1": {
+  "lang": "Python",
+  "file": "",
+  "code": "import pandas as pd\n\ndf = pd.DataFrame({\n    \"city\":  [\"Pune\", \"Delhi\", \"Pune\", \"Delhi\", \"Pune\"],\n    \"item\":  [\"chai\", \"chai\", \"samosa\", None, \"chai\"],\n    \"price\": [10, 15, 20, 15, None],\n    \"qty\":   [3, 2, 1, 4, 5],\n})\nprint(df.isna().sum())                                   # kahan data gayab hai\n\ndf[\"item\"] = df[\"item\"].fillna(\"unknown\")\ndf[\"price\"] = df[\"price\"].fillna(df[\"price\"].median())   # beech ki value bharo\ndf[\"total\"] = df[\"price\"] * df[\"qty\"]\n\nprint(df)\nprint(df.groupby(\"city\")[\"total\"].sum().sort_values(ascending=False))",
+  "out": "city     0\nitem     1\nprice    1\nqty      0\ndtype: int64\n    city     item  price  qty  total\n0   Pune     chai   10.0    3   30.0\n1  Delhi     chai   15.0    2   30.0\n2   Pune   samosa   20.0    1   20.0\n3  Delhi  unknown   15.0    4   60.0\n4   Pune     chai   15.0    5   75.0\ncity\nPune     125.0\nDelhi     90.0\nName: total, dtype: float64"
+ },
+ "peft_real": {
+  "lang": "Python",
+  "file": "peft_real.py",
+  "code": "# pip install transformers peft datasets accelerate   (GPU chahiye, Colab ka free GPU chalega)\nimport torch\nfrom transformers import AutoModelForCausalLM, AutoTokenizer\nfrom peft import LoraConfig, get_peft_model\n\nNAAM = \"Qwen/Qwen2.5-0.5B-Instruct\"          # chhota open model\ntok = AutoTokenizer.from_pretrained(NAAM)\nmodel = AutoModelForCausalLM.from_pretrained(NAAM, dtype=\"auto\", device_map=\"auto\")\nmodel = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, target_modules=[\"q_proj\", \"v_proj\"],\n                                         task_type=\"CAUSAL_LM\"))\nmodel.print_trainable_parameters()\n\ndata = [(\"Aap kaun ho?\", \"Main Jarvis hoon, Aman ka assistant.\"),\n        (\"Chai ka time?\", \"Shaam 5 baje, adrak wali.\")]      # asal mein 500+ achhe examples do\nopt = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=2e-4)\n\nmodel.train()\nfor epoch in range(10):\n    for sawaal, jawab in data:\n        msg = [{\"role\": \"user\", \"content\": sawaal}]\n        prompt = tok.apply_chat_template(msg, tokenize=False, add_generation_prompt=True)\n        a = tok(prompt, add_special_tokens=False).input_ids\n        b = tok(jawab + tok.eos_token, add_special_tokens=False).input_ids\n        ids = torch.tensor([a + b], device=model.device)\n        labels = torch.tensor([[-100] * len(a) + b], device=model.device)   # sirf jawab par seekho\n        loss = model(input_ids=ids, labels=labels).loss\n        loss.backward(); opt.step(); opt.zero_grad()\n    print(epoch, round(loss.item(), 3))\n\nmodel.save_pretrained(\"jarvis-lora\")         # sirf chhoti LoRA file save hoti hai"
+ },
+ "setup": {
+  "lang": "Terminal",
+  "file": "",
+  "code": "# 1. ollama.com se Ollama install karo, phir model lao\nollama pull qwen3.5:4b\nollama run qwen3.5:4b \"Namaste, apna parichay do\"\n\n# 2. project\nmkdir jarvis && cd jarvis\npython -m venv .venv\nsource .venv/bin/activate            # Windows: .venv\\Scripts\\activate\npip install fastapi uvicorn httpx\nuvicorn server:app --reload          # http://localhost:8000\n\n# 3. frontend (doosre terminal mein)\nnpm create vite@latest web -- --template react\ncd web && npm install && npm run dev"
+ },
+ "sk1": {
+  "lang": "Python",
+  "file": "",
+  "code": "from sklearn.datasets import load_wine\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.metrics import classification_report\nfrom sklearn.model_selection import cross_val_score, train_test_split\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\n\nX, y = load_wine(return_X_y=True)          # 178 wines, 13 naap, 3 kism\nX_train, X_test, y_train, y_test = train_test_split(\n    X, y, test_size=0.25, stratify=y, random_state=0)\n\nmodels = {\n    \"logistic\": make_pipeline(StandardScaler(), LogisticRegression()),\n    \"forest\": RandomForestClassifier(random_state=0),\n}\nfor naam, m in models.items():             # sirf train data par tulna\n    print(naam, round(cross_val_score(m, X_train, y_train, cv=5).mean(), 3))\n\nbest = models[\"logistic\"].fit(X_train, y_train)\nprint(classification_report(y_test, best.predict(X_test)))   # test ek hi baar",
+  "out": "logistic 0.97\nforest 0.955\n              precision    recall  f1-score   support\n\n           0       1.00      1.00      1.00        15\n           1       1.00      1.00      1.00        18\n           2       1.00      1.00      1.00        12\n\n    accuracy                           1.00        45\n   macro avg       1.00      1.00      1.00        45\nweighted avg       1.00      1.00      1.00        45"
+ },
+ "sql1": {
+  "lang": "Python",
+  "file": "",
+  "code": "import sqlite3\n\ndb = sqlite3.connect(\":memory:\")\ndb.execute(\"CREATE TABLE chat (id INTEGER PRIMARY KEY, user TEXT, role TEXT, text TEXT)\")\nrows = [(\"riya\", \"user\", \"python kya hai\"), (\"riya\", \"ai\", \"ek language\"),\n        (\"aman\", \"user\", \"hello\"), (\"riya\", \"user\", \"aur batao\")]\ndb.executemany(\"INSERT INTO chat (user, role, text) VALUES (?, ?, ?)\", rows)\n\nprint(db.execute(\"SELECT text FROM chat WHERE user = ? ORDER BY id\", (\"riya\",)).fetchall())\nprint(db.execute(\"\"\"\n    SELECT user, COUNT(*) AS kitne\n    FROM chat WHERE role = 'user'\n    GROUP BY user ORDER BY kitne DESC\n\"\"\").fetchall())",
+  "out": "[('python kya hai',), ('ek language',), ('aur batao',)]\n[('riya', 2), ('aman', 1)]"
+ },
+ "test1": {
+  "lang": "Python",
+  "file": "",
+  "code": "def discount(price, percent):\n    if not 0 <= percent <= 100:\n        raise ValueError(\"percent 0 se 100 ke beech do\")\n    return price - price * percent / 100\n\ndef test_normal():\n    assert discount(200, 10) == 180\n\ndef test_kinare():                 # edge cases\n    assert discount(200, 0) == 200\n    assert discount(200, 100) == 0\n\ndef test_galat_input():\n    try:\n        discount(200, 150)\n        assert False, \"error aana chahiye tha\"\n    except ValueError:\n        pass\n\nfor t in (test_normal, test_kinare, test_galat_input):\n    t()\n    print(t.__name__, \"pass\")",
+  "out": "test_normal pass\ntest_kinare pass\ntest_galat_input pass"
+ },
+ "torch1": {
+  "lang": "Python",
+  "file": "",
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nX = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])\ny = torch.tensor([[0.], [1.], [1.], [0.]])            # XOR\n\nmodel = nn.Sequential(nn.Linear(2, 8), nn.Tanh(), nn.Linear(8, 1))\nloss_fn = nn.BCEWithLogitsLoss()\nopt = torch.optim.Adam(model.parameters(), lr=0.05)\n\nfor step in range(301):\n    loss = loss_fn(model(X), y)     # 1. andaaza aur error\n    opt.zero_grad()                 # 2. purane gradient saaf\n    loss.backward()                 # 3. backprop\n    opt.step()                      # 4. weights badlo\n    if step % 100 == 0:\n        print(step, round(loss.item(), 4))\n\nprint((model(X) > 0).int().flatten().tolist())",
+  "out": "0 0.7012\n100 0.0027\n200 0.001\n300 0.0005\n[0, 1, 1, 0]"
+ },
+ "train_gpt": {
+  "lang": "Python",
+  "file": "train.py",
+  "code": "import torch\nfrom model import GPT\n\ntext = open(\"data.txt\", encoding=\"utf-8\").read()\nwords = text.split()                                    # yahan word = token\nvocab = sorted(set(words))\nix = {w: i for i, w in enumerate(vocab)}\ndata = torch.tensor([ix[w] for w in words])\n\ntorch.manual_seed(0)\nmodel = GPT(len(vocab), d=48, heads=3, layers=2, ctx=32)\nprint(len(data), \"tokens,\", sum(p.numel() for p in model.parameters()), \"parameters\")\nopt = torch.optim.AdamW(model.parameters(), lr=3e-3)\n\nfor step in range(1201):\n    i = torch.randint(len(data) - 33, (32,))            # 32 random tukde\n    x = torch.stack([data[a:a + 32] for a in i])\n    y = torch.stack([data[a + 1:a + 33] for a in i])    # wahi, ek kadam aage\n    _, loss = model(x, y)\n    opt.zero_grad(); loss.backward(); opt.step()\n    if step % 300 == 0:\n        print(step, round(loss.item(), 2))\n\n@torch.no_grad()\ndef likho(shuru, n=12, temp=0.7):\n    t = [ix[w] for w in shuru.split()]\n    for _ in range(n):\n        p = torch.softmax(model(torch.tensor([t[-32:]]))[0, -1] / temp, -1)\n        t.append(torch.multinomial(p, 1).item())\n    return \" \".join(vocab[k] for k in t)\n\nprint(likho(\"riya roz\"))\nprint(likho(\"hum shaam\"))",
+  "out": "139120 tokens, 65712 parameters\n0 5.08\n300 2.77\n600 1.81\n900 1.51\n1200 1.38\nriya roz website banata hai . ladki ai seekhti hai . ladka film dekhta\nhum shaam maths seekhte hain . aman raat kahani likhta hai . rani thanda"
+ }
+}
