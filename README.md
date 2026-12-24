@@ -15,9 +15,7 @@ Phir http://localhost:3000 kholo. Code badloge to page khud badal jaayega.
 
 ## Saathi (assistant) chalu karo
 
-Iske bina bhi poori website chalti hai. Koi ek raasta chuno:
-
-**Google Gemini (free tier, Vercel par bhi):** [Google AI Studio](https://aistudio.google.com/api-keys) se key banao aur `.env.local` mein `GEMINI_API_KEY=` ke aage daalo. Free tier mein likhi baatein Google apne products sudharne mein use karta hai.
+Iske bina bhi poori website chalti hai. Do raaste hain:
 
 **Free, apne computer par:** [Ollama](https://ollama.com) install karo, phir
 
@@ -25,9 +23,7 @@ Iske bina bhi poori website chalti hai. Koi ek raasta chuno:
 ollama pull qwen3.5:4b
 ```
 
-**Behtar jawab, Claude API se (paisa lagta hai):** `.env.example` ki copy `.env.local` naam se banao, usme `ANTHROPIC_API_KEY` daalo (`GEMINI_API_KEY` khaali ho), aur `npm run dev` dobara chalao. Key [platform.claude.com](https://platform.claude.com) se milti hai.
-
-**Ollama Cloud (Vercel par bhi chalta hai):** Vercel tumhare laptop wale Ollama tak nahi pahunch sakta. Isliye [ollama.com](https://ollama.com) se API key banao aur `OLLAMA_API_KEY` mein daalo. Claude ki key khaali rakho.
+**Behtar jawab, Claude API se (paisa lagta hai):** `.env.example` ki copy `.env.local` naam se banao, usme apni key daalo, aur `npm run dev` dobara chalao. Key [platform.claude.com](https://platform.claude.com) se milti hai.
 
 ## Maths
 
@@ -77,7 +73,7 @@ print(n * 2)` })
 
 1. Pehle `npm run build` chala kar dekho ki sab theek hai.
 2. Code GitHub par daalo, phir [vercel.com](https://vercel.com) par us repo ko import karo.
-3. Saathi chahiye to Vercel ki Environment Variables mein `GEMINI_API_KEY` (ya `ANTHROPIC_API_KEY`) **aur** `SAATHI_CODE` dono daalo. `SAATHI_CODE` na ho to koi bhi tumhari key ka paisa kharch kar sakta hai. Claude Console mein kharche ki limit bhi lagao.
+3. Saathi chahiye to Vercel ki Environment Variables mein `ANTHROPIC_API_KEY` **aur** `SAATHI_CODE` dono daalo. `SAATHI_CODE` na ho to koi bhi tumhari key ka paisa kharch kar sakta hai. Claude Console mein kharche ki limit bhi lagao.
 
 ## Folder
 

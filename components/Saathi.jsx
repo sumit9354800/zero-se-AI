@@ -20,10 +20,9 @@ const SUGGEST = {
   other: [['Aaj mujhe kya padhna chahiye?', 'What should I study today?'], ['7 din ka plan banao aur list mein daalo', 'Make a 7-day plan and add it to my list'], ['Transformer 5 line mein samjhao', 'Explain transformers in 5 lines']]
 };
 const ERRORS = {
-  key: ['API key galat hai. ‹.env.local› (ya Vercel ki settings) mein key dekho.', 'The API key is wrong. Check it in ‹.env.local› or your Vercel settings.'],
-  credit: ['AI account mein credit khatam hai, ya is model ke liye credit chahiye.', 'The AI account is out of credit, or this model needs credit.'],
+  key: ['API key galat hai. ‹.env.local› mein ‹ANTHROPIC_API_KEY› dekho.', 'The API key is wrong. Check ‹ANTHROPIC_API_KEY› in ‹.env.local›.'],
+  credit: ['Claude API account mein credit khatam hai.', 'The Claude API account is out of credit.'],
   model: ['Ye model nahi mila. ‹SAATHI_MODEL› dekho, ya Ollama ho to ‹ollama pull› karo.', 'That model was not found. Check ‹SAATHI_MODEL›, or run ‹ollama pull› for Ollama.'],
-  quota: ['Free limit abhi ke liye khatam. Ek minute ruko; phir bhi na chale to roz wali limit khatam hai, kal aana.', 'The free limit is used up for now. Wait a minute; if it still fails, the daily limit is gone, so try tomorrow.'],
   rate: ['Abhi bahut saare sawaal ho gaye. Ek minute baad pucho.', 'Too many questions right now. Ask again in a minute.'],
   offline: ['AI tak pahunch nahi paaya. Internet dekho, ya Ollama chal raha hai ya nahi.', 'Could not reach the AI. Check your internet, or that Ollama is running.'],
   refused: ['Is sawaal ka jawab Saathi nahi de sakta.', 'Saathi cannot answer that one.'],
@@ -85,10 +84,9 @@ function useVoice(lang, onWords) {
 function Setup({ onRetry }) {
   return (
     <div className="m ai setup">
-      <p><b><T t={['Saathi ko chalu karna baaki hai.', 'Saathi is not switched on yet.']} /></b> <T t={['Baaki poori website iske bina bhi chalti hai. Koi ek raasta chuno:', 'The rest of the site works without it. Pick one way:']} /></p>
-      <div className="li">1. <T t={['<b>Free, sabse aasaan</b>: ‹GEMINI_API_KEY› mein Google Gemini ki key daalo (‹.env.local› ya Vercel ki settings mein)', '<b>Free and easiest</b>: put a Google Gemini key in ‹GEMINI_API_KEY› (in ‹.env.local› or Vercel settings)']} /></div>
+      <p><b><T t={['Saathi ko chalu karna baaki hai.', 'Saathi is not switched on yet.']} /></b> <T t={['Baaki poori website iske bina bhi chalti hai. Do raaste hain:', 'The rest of the site works without it. There are two ways:']} /></p>
+      <div className="li">1. <T t={['<b>Free</b>: Ollama install karo, phir ‹ollama pull qwen3.5:4b›', '<b>Free</b>: install Ollama, then ‹ollama pull qwen3.5:4b›']} /></div>
       <div className="li">2. <T t={['<b>Behtar jawab</b>: ‹.env.local› mein apni Claude API key daalo aur server dobara chalao', '<b>Better answers</b>: put your Claude API key in ‹.env.local› and restart the server']} /></div>
-      <div className="li">3. <T t={['<b>Free, sirf apne computer par</b>: Ollama install karo, phir ‹ollama pull qwen3.5:4b›', '<b>Free, on your computer only</b>: install Ollama, then ‹ollama pull qwen3.5:4b›']} /></div>
       <button className="spk" onClick={onRetry}><T t={['Dobara jaancho', 'Check again']} /></button>
     </div>
   );
